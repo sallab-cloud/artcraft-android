@@ -2779,21 +2779,11 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
 
-    # v0.21.0 renamed `render_export_rgba8` to `render_export_rgba8_prepared` and imports
-    # `prepare_with` (not `prepare`), so the surface path must use the names this checkout has.
-    _gpu_rgba8 = (
-        "render_export_rgba8_prepared"
-        if "fn render_export_rgba8_prepared" in read("crates/gpu/src/lib.rs")
-        else "render_export_rgba8"
-    )
+    # v0.21.0 imports `prepare_with` (not `prepare`), so the surface path must use it.
     _gpu_surface_render = (
         '                let prep = prepare_with(plan, self.compositor.uploads_raw_16bit());\n'
         '                self.compositor.render_to_view(plan, Some(&prep), &view, format)?;\n'
     )
-    _gpu_rgba8_call = (
-        f'                let (_w, _h, px) = self.compositor.{_gpu_rgba8}(&plan, None)?;\n'
-    )
-
     if fix(
         "crates/gpu/src/export_renderer.rs",
         '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',
@@ -2976,8 +2966,6 @@ elif app == "filmcraft":
 
     if fix(
         "crates/export/src/pipeline.rs",
-        '    /// Output frame `f` as straight sRGB RGBA8 at the output size, or for HDR exports the encoded\n'
-        '    /// R\'G\'B\' floats (3 per pixel).\n'
         '    pub fn frame(&self, f: i64, sources: &dyn SourceProvider) -> (Vec<u8>, Vec<f32>) {\n',
         '    pub fn bind_surface(&self, window_ptr: *mut std::ffi::c_void) -> bool {\n'
         '        if !self.can_surface_render() {\n'
@@ -3646,6 +3634,31 @@ elif app == "anicraft":
         "const MAX_TILE_TEXTURES: usize = 96;",
     ):
         fixed.append("src/stage.rs (Android tile texture cap)")
+    # Startup heap growth on Android (traced with temporary logging, since removed):
+    # at launch the effective zoom (stage zoom x pixels_per_point) can make tiles_for
+    # ask for thousands of visible tiles. Every uploaded tile then stays in the stage's
+    # texture list because its key is in the current keep set, so the LRU eviction never
+    # finds a victim and textures accumulate without bound (OOM before the first frame).
+    # Bound the work and the list: visible jobs centre-first (tiles_for sorts by distance
+    # to the view centre), a short prefetch ring, and a hard cap on the texture list.
+    if fix(
+        "src/stage.rs",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();\n        jobs.truncate(192); // Android: centre-first visible tiles only (see patch note)",
+    ):
+        fixed.append("src/stage.rs (Android visible tile job cap)")
+    if fix(
+        "src/stage.rs",
+        "            svc.prefetch(ahead);",
+        "            ahead.truncate(64);\n            svc.prefetch(ahead);",
+    ):
+        fixed.append("src/stage.rs (Android prefetch cap)")
+    if fix(
+        "src/stage.rs",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+    ):
+        fixed.append("src/stage.rs (Android tile list hard cap)")
     if fix(
         "src/test_movie.rs",
         "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",

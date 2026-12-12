@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "96"
+GENERATOR_VERSION = "97"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -180,6 +180,26 @@ wordcraft_v20 = app == "wordcraft" and bool(re.search(r"pub\s+fn\s+frame_input\b
 filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\s*session\s*:\s*Session\s*,\s*ctx\s*:\s*&egui::Context", ui_text))
 deckcraft_platform_new = app == "deckcraft" and bool(
     re.search(r"pub\s+fn\s+new\s*\(\s*ctx\s*:\s*&egui::Context\s*,\s*platform\s*:\s*Platform\s*\)", ui_text)
+)
+# `egui::Event::SystemTheme` exists in newer storytold/egui fork revs (e.g. b9770908, pinned by
+# DeckCraft/CadCraft) but not in the older 6d518fc7 rev pinned by LightCraft/DesignCraft, which
+# carries the theme only via `RawInput::system_theme`. Emitting the event line against 6d518fc7
+# fails with E0599, so gate it on the pinned rev.
+egui_has_system_theme_event = (
+    "6d518fc799681571963842f95b55a6b68431b15a" not in root_manifest.read_text(errors="replace")
+)
+# CadCraft's upstream `main` Backend trait gained a required `agent_folders` method (answered via
+# `cadcraft_mcp::live::folders_reply`); stable v0.21.0 has neither the method nor the `live` module.
+# The cadcraft suites snippet below implements it unconditionally, which fails stable builds with
+# E0407/E0433, so only emit it where the checked-out cadcraft-mcp actually declares both.
+_cadcraft_mcp_backend = src / "crates" / "mcp" / "src" / "backend.rs"
+_cadcraft_mcp_lib = src / "crates" / "mcp" / "src" / "lib.rs"
+cadcraft_agent_folders = (
+    app == "cadcraft"
+    and _cadcraft_mcp_backend.is_file()
+    and _cadcraft_mcp_lib.is_file()
+    and "fn agent_folders" in _cadcraft_mcp_backend.read_text(errors="replace")
+    and "pub mod live" in _cadcraft_mcp_lib.read_text(errors="replace")
 )
 has_craft_framework = (
     app in ("cadcraft", "deckcraft", "gridcraft")
@@ -3727,7 +3747,13 @@ inner.apply_prefs();''',
 # and nothing the loader applied can overwrite it, since it runs after `persist_load`.
 # `@UI@` becomes the app's UI crate ident, like the recipes above.
 PERSIST_AFTER_LOAD = {
-    "wordcraft": "            inner.start_screen();\n",
+    "wordcraft": "            inner.start_screen();\n"
+    "            // Phones: start with the ribbon collapsed (one-time, marker-guarded) so the\n"
+    "            // page gets the height; the tab row's collapse control expands it again.\n"
+    "            if !dir.join(\"wordcraft_ribbon_collapsed\").exists() {\n"
+    "                let _ = inner.run(\"ui.collapseRibbon\", serde_json::json!({}));\n"
+    "                persist_write(dir, \"wordcraft_ribbon_collapsed\", b\"1\");\n"
+    "            }\n",
     "gridcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
     "deckcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
 }
@@ -4747,12 +4773,17 @@ icon = "@mipmap/ic_launcher"
     # not the light fallback. WordCraft's `before_input` below already does this.
     system_theme_field = "\n    system_theme: Option<egui::Theme>,"
     system_theme_init = ", system_theme: None"
+    system_theme_event_line = (
+        "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n"
+        if egui_has_system_theme_event
+        else ""
+    )
     if not (wordcraft_settings and not wordcraft_islahi_recipe):
         inner_hook = (
             "if raw.system_theme.is_some() && raw.system_theme != self.system_theme {\n"
             "            self.system_theme = raw.system_theme;\n"
-            "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n"
-            "        }\n"
+            + system_theme_event_line
+            + "        }\n"
             "        " + inner_hook
         )
     else:
@@ -4802,6 +4833,10 @@ icon = "@mipmap/ic_launcher"
         }
     }
 '''
+        if not egui_has_system_theme_event:
+            frame_input_methods = frame_input_methods.replace(
+                "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n", ""
+            )
 
     # The Android back button asks the app before it leaves, so an app with unsaved work opens
     # its own "quit without saving?" prompt instead of the app disappearing. The check is the
@@ -5661,9 +5696,12 @@ fn install_cadcraft_io() {
         if wordcraft_islahi_recipe
         else "        self.handle_clipboard_shortcuts(raw);\n"
     )
-    # DeckCraft's generated shell has no persistence block, so the shared `app_data_dir` helper is
-    # not emitted for it; its recipe defines `deck_data_dir` instead (see the settings location).
-    mcp_dir_expr = "deck_data_dir(&app)" if app == "deckcraft" else "app_data_dir(&app)"
+    # DeckCraft on the Platform API (`deckcraft_platform_new`) has no persistence block, so the
+    # shared `app_data_dir` helper is not emitted for it; its recipe defines `deck_data_dir`
+    # instead (see the settings location). DeckCraft on the older (Session, Services) API keeps
+    # the persistence block — and its `app_data_dir` — and its recipe defines no `deck_data_dir`,
+    # so the MCP dir must use `app_data_dir` there.
+    mcp_dir_expr = "deck_data_dir(&app)" if deckcraft_platform_new else "app_data_dir(&app)"
     shell = f'''
 /// On-device input diagnostics (reported through `adb logcat`).
 ///
@@ -6806,6 +6844,13 @@ let make: MakeServer = Arc::new(move || {
         mcp_code = mcp_code.replace(default_make, suites[app].strip())
     if deckcraft_platform_new:
         mcp_code = mcp_code.replace("deckcraft_ui_egui::ControlRequest::new", "craft::automation::control::ControlRequest::new")
+    if app == "cadcraft" and not cadcraft_agent_folders:
+        mcp_code = mcp_code.replace(
+            "    fn agent_folders(&mut self) -> Result<serde_json::Value, String> {\n"
+            "        Ok(cadcraft_mcp::live::folders_reply(&Default::default(), false))\n"
+            "    }\n",
+            "",
+        )
     (staging_dir / "src" / "mcp_http.rs").write_text(mcp_code)
     # The custom IME bridge is removed to allow egui native IME. Do not copy ime_bridge.rs
 

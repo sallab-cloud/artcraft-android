@@ -77,11 +77,12 @@ egui_rev = "6d518fc799681571963842f95b55a6b68431b15a"
 # fork's epaint it would be a second, crates.io copy of the type.
 for crate in ("egui", "eframe", "epaint", "ecolor", "emath"):
     patch_line = f'{crate} = {{ git = "https://github.com/storytold/egui.git", rev = "{egui_rev}" }}'
-    existing = re.search(rf"(?m)^\s*{re.escape(crate)}\s*=\s*\{{.*?\}}\s*$", s)
-    if existing:
-        s = s[: existing.start()] + patch_line + s[existing.end():]
-    else:
-        s = s.replace(header, header + "\n" + patch_line, 1)
+    # Remove every existing entry for this crate (workspace.dependencies and any earlier
+    # [patch.crates-io] line build-common.sh added, in any form), then add the fork patch
+    # exactly once. Replacing only the first match left a duplicate key behind when
+    # upstream gained its own vendor patch for one of these crates.
+    s = re.sub(rf"(?m)^\s*{re.escape(crate)}\s*=.*\n", "", s)
+    s = s.replace(header, header + "\n" + patch_line, 1)
 tomllib.loads(s)
 p.write_text(s)
 print("workspace: added apps/coimanide-android, the trash patch and the egui fork")
@@ -199,7 +200,14 @@ def ensure_section(header_line, content_line):
         s = s.rstrip() + "\n\n" + header_line + "\n" + content_line + "\n"
         return
     match = re.search(rf"(?ms)^{re.escape(header_line)}\n(.*?)(?=^\[|\Z)", s)
-    if match and content_line not in match.group(1):
+    if not match:
+        return
+    # Key-aware: upstream may already carry this dependency (its own zip entry), in which
+    # case inserting ours again is a duplicate-key TOML error.
+    key = content_line.split("=", 1)[0].strip()
+    if re.search(rf"(?m)^\s*{re.escape(key)}\s*=", match.group(1)):
+        return
+    if content_line not in match.group(1):
         s = s[: match.start(1)] + content_line + "\n" + match.group(1) + s[match.end(1):]
 
 
@@ -1946,7 +1954,7 @@ if "public String termuxStatus()" not in text:
             result.put("paths", paths);
             results.offer(result.toString());
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to open Termux tree", t);
+            ALogger.e(TAG, "Failed to open Termux tree", t);
             enqueueError(id, "folder", "Could not open Termux folder: " + t.getMessage());
         }
     }
@@ -1986,7 +1994,7 @@ if "public String termuxStatus()" not in text:
         try (FileOutputStream out = new FileOutputStream(mountsFile)) {
             out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (Exception e) {
-            Log.w(TAG, "Could not write mounts.tsv", e);
+            ALogger.w(TAG, "Could not write mounts.tsv", e);
         }
     }
 
@@ -2013,7 +2021,7 @@ if "public String termuxStatus()" not in text:
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Could not restore Termux mounts", t);
+                ALogger.w(TAG, "Could not restore Termux mounts", t);
             }
         });
     }
@@ -2072,11 +2080,11 @@ if "public String termuxStatus()" not in text:
                     mount.files.put(rel, new TermuxEntry(
                             docUri, docId, local.lastModified(), local.length(), remoteMtime, remoteSize));
                 } catch (Exception e) {
-                    Log.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
+                    ALogger.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
                 }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
+            ALogger.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
         }
     }
 
@@ -2139,7 +2147,7 @@ if "public String termuxStatus()" not in text:
                 long[] remoteMeta = queryDocStamp(docUri);
                 mount.files.put(rel, new TermuxEntry(docUri, docId, lm, ls, remoteMeta[0], remoteMeta[1]));
             } catch (Exception e) {
-                Log.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
+                ALogger.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
             }
         }
     }
@@ -2182,7 +2190,7 @@ if "public String termuxStatus()" not in text:
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Termux mount sync failed", t);
+                ALogger.w(TAG, "Termux mount sync failed", t);
             } finally {
                 termuxSyncBusy.set(false);
             }
@@ -2197,7 +2205,7 @@ if "public String termuxStatus()" not in text:
         try {
             String[] names = getAssets().list("coiman-themes");
             if (names == null || names.length == 0) {
-                Log.e(TAG, "extractThemes: assets/coiman-themes is missing or empty");
+                ALogger.e(TAG, "extractThemes: assets/coiman-themes is missing or empty");
                 return;
             }
             File target = new File(getFilesDir(), "coiman-themes");
@@ -2215,9 +2223,9 @@ if "public String termuxStatus()" not in text:
                     copied++;
                 }
             }
-            Log.i(TAG, "extractThemes: " + copied + " theme(s) added, " + names.length + " asset(s) found");
+            ALogger.i(TAG, "extractThemes: " + copied + " theme(s) added, " + names.length + " asset(s) found");
         } catch (Throwable t) {
-            Log.e(TAG, "extractThemes failed", t);
+            ALogger.e(TAG, "extractThemes failed", t);
         }
     }
 
@@ -2266,7 +2274,7 @@ if "public String termuxStatus()" not in text:
             imeInset = height;
             if (height == lastImeHeight) return;
             lastImeHeight = height;
-            Log.i(TAG, "keyboard height: " + height + " px");
+            ALogger.i(TAG, "keyboard height: " + height + " px");
             wakeNativeLoop();
         });
     }

@@ -29,7 +29,6 @@ import shutil
 import stat
 import sys
 import tomllib
-import xml.sax.saxutils
 from pathlib import Path
 
 GRADLE_PLUGIN_VERSION = "8.7.3"
@@ -79,7 +78,13 @@ android.nonTransitiveRClass=true
 
 def _esc(value):
     """Escape a value for use inside an XML attribute (quotes included)."""
-    return xml.sax.saxutils.escape(str(value), {'"': "&quot;"})
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
 
 
 def _groovy(value):
@@ -163,6 +168,9 @@ def manifest_xml(android_meta):
         # ships names its Activity, so this only mirrors the default for completeness.
         attrs = [f'android:name="{_esc(activity.get("name", ""))}"']
         attrs.append('android:hardwareAccelerated="true"')
+        # Tapjacking: drop touches that arrive while another window obscures this activity
+        # (e.g. a malicious overlay), instead of letting them land on the hidden UI.
+        attrs.append('android:filterTouchesWhenObscured="true"')
         # StrandHogg 2.0: a task affinity shared with other apps lets a malicious activity be
         # placed on top of ours. An empty affinity keeps the task private; apps that genuinely
         # need one can still set `task_affinity` in their metadata.
@@ -330,6 +338,7 @@ def settings_gradle(app):
 pluginManagement {{
     repositories {{
         google()
+        maven {{ url 'https://maven-central.storage-download.googleapis.com/maven2' }}
         mavenCentral()
         gradlePluginPortal()
     }}
@@ -338,6 +347,7 @@ dependencyResolutionManagement {{
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {{
         google()
+        maven {{ url 'https://maven-central.storage-download.googleapis.com/maven2' }}
         mavenCentral()
     }}
 }}

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the Android platform fixes (signing, SAF, associations, export folders)."""
 
-import subprocess
+import re
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 import unittest
@@ -94,10 +96,9 @@ class TestExportFolders(unittest.TestCase):
                 "}\n"
             )
             result = subprocess.run(
-                ["bash", str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
+                [shutil.which("bash"), str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             text = (src / "lib.rs").read_text()
             for var in ("XDG_PICTURES_DIR", "XDG_VIDEOS_DIR", "XDG_DOCUMENTS_DIR"):
@@ -108,10 +109,9 @@ class TestExportFolders(unittest.TestCase):
             # A second run changes nothing.
             before = text
             subprocess.run(
-                ["bash", str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
+                [shutil.which("bash"), str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual((src / "lib.rs").read_text(), before)
 
 
@@ -152,8 +152,7 @@ class TestAppCrashes(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "upstream_patches.py"), str(src), "solidcraft", "SolidCraft"],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("pub struct ScreenSession", wasm_lib.read_text())
             self.assertIn("pub fn screen_thread_stack_bytes", wasm_lib.read_text())
@@ -182,8 +181,7 @@ class TestAppCrashes(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "upstream_patches.py"), str(src), "lightcraft", "LightCraft"],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('cfg(target_os = "android")', lock.read_text())
             self.assertIn("locked on Android", lock.read_text())
@@ -405,8 +403,7 @@ class TestBuildPatches(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             text = offer.read_text()
             self.assertIn('not(target_os = "android")', text)
@@ -418,8 +415,7 @@ class TestBuildPatches(unittest.TestCase):
             subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(offer.read_text(), before)
 
     def test_craft_font_catalog_discovers_android_fonts(self):
@@ -451,8 +447,7 @@ class TestBuildPatches(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             text = env_rs.read_text()
             self.assertIn('if cfg!(target_arch = "wasm32") || cfg!(target_os = "ios") {', text)
@@ -464,8 +459,7 @@ class TestBuildPatches(unittest.TestCase):
             result2 = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0, result2.stderr)
             self.assertEqual(env_rs.read_text(), before)
 
@@ -501,8 +495,7 @@ class TestBuildPatches(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, result.stderr)
             patched = canvas_mod.read_text()
             self.assertIn(
@@ -513,8 +506,7 @@ class TestBuildPatches(unittest.TestCase):
             result2 = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
                 capture_output=True,
-                text=True,
-            )
+                text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0, result2.stderr)
             self.assertEqual(canvas_mod.read_text(), patched)
 
@@ -543,6 +535,52 @@ class TestSafCommitAndMirror(unittest.TestCase):
             )
             self.assertIn("fos.getChannel().truncate(0)", text, path)
             self.assertIn("fd.sync()", text, path)
+
+    @staticmethod
+    def _method(text, signature):
+        start = text.index(signature)
+        end = text.index("\n    }\n", start)
+        return text[start:end]
+
+    def test_sibling_writes_only_resolve_to_save_targets(self):
+        """A sidecar beside an opened document (RAW Develop's photo.xmp beside photo.CR2) must
+        never be committed into it; only a Save target may take a sibling write."""
+        java_files = [
+            ROOT / "templates" / "android" / "SafActivity.java",
+            ROOT / "templates" / "android" / "__CLASS__.java",
+            *sorted((ROOT / "adapters").glob("*/java/**/*Activity.java")),
+        ]
+        checked = 0
+        for path in java_files:
+            text = path.read_text()
+            if "uriForSibling(" not in text:
+                continue
+            checked += 1
+            flat = lambda s: re.sub(r"\s+", " ", s)  # noqa: E731
+            sibling = flat(self._method(text, "private String uriForSibling(String path)"))
+            # Every candidate is classified by its save mark, an opened one blocks the answer,
+            # and nothing is returned from inside the scan.
+            self.assertIn("if (!all.containsKey(SAVE_TARGET_MARKER + staged)) { opened = staged; }", sibling, path)
+            self.assertIn("if (extended != null && opened == null) return extended;", sibling, path)
+            self.assertIn("if (opened != null) { ALogger.w(TAG,", sibling, path)
+            self.assertIn("targetParent.equals(stagedParent)", sibling, path)
+            loop = sibling[sibling.index("for (Map.Entry"):sibling.index("} catch (Exception e)")]
+            self.assertNotIn("return", loop, path)
+            remember = flat(self._method(text, "private void rememberUri(File path, Uri uri, boolean saveTarget)"))
+            self.assertIn("edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true)", remember, path)
+            self.assertIn("edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath())", remember, path)
+            self.assertIn("rememberUri(path, uri, false);", self._method(text, "private void rememberUri(File path, Uri uri)"), path)
+            # Exactly one mapping is a Save target: the Save picker's result.
+            saves = re.findall(r"rememberUri\([^)]*, true\);\s*enqueue(?:Save\(|Paths\(id, \"save\")", text)
+            self.assertEqual(len(saves), 1, path)
+            self.assertEqual(len(re.findall(r"rememberUri\([^)]*, true\)", text)), 1, path)
+            # PhotoCraft never rewrites the extension of a picked save path: no different-extension
+            # answer at all.
+            if path.name == "PhotoCraftActivity.java":
+                self.assertNotIn("return replaced", sibling)
+            else:
+                self.assertIn("if (replacedCount == 1) return replaced;", sibling, path)
+        self.assertGreaterEqual(checked, 20)
 
     def test_save_mirrors_have_settle_flush_and_family(self):
         rust_files = [

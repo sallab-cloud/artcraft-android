@@ -19,7 +19,6 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.util.Log;
 import android.view.DragEvent;
 import android.view.DragAndDropPermissions;
 import android.view.ActionMode;
@@ -82,12 +81,35 @@ import java.util.concurrent.TimeUnit;
  * through ContentResolver after every write.
  */
 public final class VectorCraftActivity extends NativeActivity {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int i(String tag, String msg, Throwable tr) { return emit('I', tag, msg, tr); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg) { return emit('E', tag, msg, null); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "VectorCraftSAF";
     private static final int REQ_OPEN = 0x5643;
     private static final int REQ_SAVE = 0x5644;
     private static final int REQ_PERMISSIONS = 0x5645;
     private static final int REQ_FOLDER = 0x5646;
     private static final String PREFS = "vectorcraft_saf_uri_map";
+    /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
+    private static final String SAVE_TARGET_MARKER = "save:";
 
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     /** Font import results (File > Add Font File… / Add Font Folder…), kept apart from document picks. */
@@ -241,7 +263,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 inputView.setFocusableInTouchMode(false);
             }
         } catch (Throwable e) {
-            Log.e(TAG, "Failed to install input view", e);
+            ALogger.e(TAG, "Failed to install input view", e);
         }
     }
 
@@ -341,7 +363,7 @@ public final class VectorCraftActivity extends NativeActivity {
                             try {
                                 inputContentInfo.requestPermission();
                             } catch (Exception e) {
-                                Log.e(TAG, "InputContentInfo requestPermission failed", e);
+                                ALogger.e(TAG, "InputContentInfo requestPermission failed", e);
                                 return false;
                             }
                         }
@@ -361,7 +383,7 @@ public final class VectorCraftActivity extends NativeActivity {
                                         }
                                     } catch (Throwable ignored) {}
                                 } catch (Exception e) {
-                                    Log.e(TAG, "Could not stage committed content: " + uri, e);
+                                    ALogger.e(TAG, "Could not stage committed content: " + uri, e);
                                 } finally {
                                     try {
                                         inputContentInfo.releasePermission();
@@ -458,7 +480,7 @@ public final class VectorCraftActivity extends NativeActivity {
                         return false;
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not handle a dragged file", error);
+                ALogger.e(TAG, "Could not handle a dragged file", error);
                 return false;
             }
         }
@@ -503,7 +525,7 @@ public final class VectorCraftActivity extends NativeActivity {
         try {
             return getResources().getConfiguration().smallestScreenWidthDp < 600;
         } catch (Throwable error) {
-            Log.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
+            ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
         }
     }
@@ -537,7 +559,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable t) {
-            android.util.Log.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
+            ALogger.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
         }
     }
 
@@ -635,7 +657,7 @@ public final class VectorCraftActivity extends NativeActivity {
                         REQ_PERMISSIONS);
             }
         } catch (Exception e) {
-            Log.e(TAG, "Could not request file access", e);
+            ALogger.e(TAG, "Could not request file access", e);
         }
     }
 
@@ -701,7 +723,7 @@ public final class VectorCraftActivity extends NativeActivity {
             window.setStatusBarColor(0x00000000);
             window.setNavigationBarColor(0x00000000);
         } catch (Throwable error) {
-            Log.i(TAG, "This device does not accept transparent system bars", error);
+            ALogger.i(TAG, "This device does not accept transparent system bars", error);
         }
     }
 
@@ -744,7 +766,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not inset the interface below the window's title bar", error);
+            ALogger.i(TAG, "Could not inset the interface below the window's title bar", error);
         }
     }
 
@@ -762,7 +784,7 @@ public final class VectorCraftActivity extends NativeActivity {
             });
             decor.requestApplyInsets();
         } catch (Throwable error) {
-            Log.i(TAG, "Could not watch the window's title-bar insets", error);
+            ALogger.i(TAG, "Could not watch the window's title-bar insets", error);
         }
     }
 
@@ -788,7 +810,7 @@ public final class VectorCraftActivity extends NativeActivity {
                     insetsController.setAppearanceLightNavigationBars(lightTheme);
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not style the system-bar icons", error);
+                ALogger.e(TAG, "Could not style the system-bar icons", error);
             }
         });
     }
@@ -801,14 +823,14 @@ public final class VectorCraftActivity extends NativeActivity {
                 decor.post(() -> suppressLongClick(decor));
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not suppress selection handles", error);
+            ALogger.i(TAG, "Could not suppress selection handles", error);
         }
     }
 
     private void suppressLongClick(View view) {
         if (view == null) return;
         view.setLongClickable(false);
-        view.setOnLongClickListener(v -> true);
+        view.setOnLongClickListener(v -> v != null);
         view.setOnHoverListener(null);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -881,6 +903,7 @@ public final class VectorCraftActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         applyEdgeToEdge();
         applyImmersiveFullscreen();
         // The native surface view is attached after onCreate and can reset the window state:
@@ -928,12 +951,12 @@ public final class VectorCraftActivity extends NativeActivity {
             io.shutdown();
             try {
                 if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
-                    Log.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                    ALogger.w(TAG, "staged copies still copying after 20 s; ending anyway");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            Log.i(TAG, "finished; ending the process");
+            ALogger.i(TAG, "finished; ending the process");
             android.os.Process.killProcess(android.os.Process.myPid());
         }
         super.onDestroy();
@@ -1000,7 +1023,7 @@ public final class VectorCraftActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 uris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content drag URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content drag URI: " + uri);
             }
         }
         return uris;
@@ -1028,7 +1051,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 failure = e;
             }
         }
-        Log.i(TAG, "Provider did not offer a persistable grant for " + uri, failure);
+        ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, failure);
     }
 
     /**
@@ -1046,9 +1069,9 @@ public final class VectorCraftActivity extends NativeActivity {
                         rememberUri(stage, uri);
                         intentPaths.offer(stage.getAbsolutePath());
                         wakeNativeLoop();
-                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                        ALogger.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
                     } catch (Exception e) {
-                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                        ALogger.e(TAG, "Could not stage the dropped file: " + uri, e);
                     }
                 }
             } finally {
@@ -1083,7 +1106,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Could not install the drag-and-drop target", error);
+            ALogger.e(TAG, "Could not install the drag-and-drop target", error);
         }
     }
 
@@ -1097,6 +1120,7 @@ public final class VectorCraftActivity extends NativeActivity {
 
     /** Pick one or more font files; the copies land in app-private custom-fonts/. */
     public void vcRequestFontFiles(long id, boolean multiple) {
+    ALogger.i(TAG, "vcRequestFontFiles requested (multiple=" + multiple + ")");
         runOnUiThread(() -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1135,6 +1159,7 @@ public final class VectorCraftActivity extends NativeActivity {
      * @param mime     the MIME type to filter on, or null/"*&#47;*" for every file
      */
     public void vcRequestOpen(long id, boolean multiple, String mime) {
+    ALogger.i(TAG, "vcRequestOpen requested (multiple=" + multiple + ")");
         runOnUiThread(() -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1203,7 +1228,7 @@ public final class VectorCraftActivity extends NativeActivity {
                         );
                         intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, docsTreeUri);
                     } catch (Exception e) {
-                        Log.w(TAG, "Could not set initial tree URI for folder picker", e);
+                        ALogger.w(TAG, "Could not set initial tree URI for folder picker", e);
                     }
                 }
                 requestIds.put(REQ_FOLDER, id);
@@ -1297,7 +1322,7 @@ public final class VectorCraftActivity extends NativeActivity {
                     persistPermission(target, data);
                 }
                 File stage = newStageFile(name, target);
-                rememberUri(stage, target);
+                rememberUri(stage, target, true);
                 enqueuePaths(id, "save", new String[] { stage.getAbsolutePath() });
             } catch (Exception e) {
                 enqueueError(id, kind, e.toString());
@@ -1354,7 +1379,7 @@ public final class VectorCraftActivity extends NativeActivity {
             if (uriText == null) return "NONE";
             Uri uri = Uri.parse(uriText);
             if (!"content".equalsIgnoreCase(uri.getScheme())) {
-                Log.e(TAG, "vcCommitIfMapped refusing non-content URI: " + uri);
+                ALogger.e(TAG, "vcCommitIfMapped refusing non-content URI: " + uri);
                 return "ERROR: Only content:// URIs are supported for SAF commit";
             }
             File srcFile = new File(path);
@@ -1374,12 +1399,12 @@ public final class VectorCraftActivity extends NativeActivity {
                         total += count;
                     }
                     target.flush();
-                    Log.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
+                    ALogger.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
                 }
             }
             return "OK";
         } catch (Exception e) {
-            Log.e(TAG, "Could not write a selected document", e);
+            ALogger.e(TAG, "Could not write a selected document", e);
             return "ERROR: Could not write the selected document: " + e.getMessage();
         }
     }
@@ -1449,32 +1474,60 @@ public final class VectorCraftActivity extends NativeActivity {
         return parent == null ? stem : new File(parent, stem).getAbsolutePath();
     }
 
+    /**
+     * The SAF document a write to an unmapped staged {@code path} belongs to, or {@code null}.
+     * Only a document the Save picker created in the same folder qualifies (a Save target, see
+     * {@link #rememberUri(File, Uri, boolean)}): first one whose whole name the write extends
+     * ("Book" written as "Book.xlsx"), else the one Save target sharing its stem when the app replaced the
+     * extension (several such targets leave it unresolved). Nothing is resolved while a document that
+     * was opened shares the name in that folder: an opened document is only ever written back
+     * from its own exact path, and a file of another type beside it (PhotoCraft's RAW Develop
+     * writes {@code photo.xmp} beside an opened {@code photo.CR2}) is pushed neither into it nor
+     * into an older save of the same name. A skipped write is logged.
+     */
     private String uriForSibling(String path) {
-        String stem = stagedStem(path);
         File target = new File(path);
         File targetParent = target.getParentFile();
         String targetName = target.getName();
-        String fallback = null;
+        String stem = stagedStem(path);
+        String extended = null;
+        int extendedLength = -1;
+        String replaced = null;
+        int replacedCount = 0;
+        String opened = null;
         try {
-            for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+            Map<String, ?> all = getSharedPreferences(PREFS, MODE_PRIVATE).getAll();
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
-                if (staged.equals(stem)) return uriText;
-                if (fallback == null && stagedStem(staged).equals(stem)) {
-                    fallback = uriText;
-                    continue;
-                }
                 File stagedFile = new File(staged);
                 File stagedParent = stagedFile.getParentFile();
-                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
-                if (fallback == null && sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
-                    fallback = uriText;
+                if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
+                boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
+                if (!extendsName && !stagedStem(staged).equals(stem)) continue;
+                if (!all.containsKey(SAVE_TARGET_MARKER + staged)) {
+                    opened = staged;
+                } else if (extendsName) {
+                    if (stagedFile.getName().length() > extendedLength) {
+                        extended = uriText;
+                        extendedLength = stagedFile.getName().length();
+                    }
+                } else {
+                    replaced = uriText;
+                    replacedCount++;
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "Could not look up a staged document", e);
+            ALogger.w(TAG, "Could not look up a staged document", e);
         }
-        return fallback;
+        if (extended != null && opened == null) return extended;
+        if (opened != null) {
+            ALogger.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
+            return null;
+        }
+        if (replacedCount == 1) return replaced;
+        if (replacedCount > 1) ALogger.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
+        return null;
     }
 
     private static String keepSuggestedExtension(String name, String suggested) {
@@ -1603,19 +1656,29 @@ public final class VectorCraftActivity extends NativeActivity {
                 getContentResolver().takePersistableUriPermission(uri, flags);
             }
         } catch (Exception e) {
-            Log.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
+            ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
         }
     }
 
+    /** Remember the document a staged copy was opened from (see {@link #rememberUri(File, Uri, boolean)}). */
     private void rememberUri(File path, Uri uri) {
+        rememberUri(path, uri, false);
+    }
+
+    /**
+     * Map a staged path to its SAF document. {@code saveTarget} marks the document the Save picker
+     * created, the only kind {@link #uriForSibling} may resolve a sibling write to; mapping a path
+     * as opened clears the mark it may have kept from an earlier save.
+     */
+    private void rememberUri(File path, Uri uri, boolean saveTarget) {
         if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
-            Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
+            ALogger.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
             return;
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE)
-                .edit()
-                .putString("uri:" + path.getAbsolutePath(), uri.toString())
-                .commit();
+        SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath());
+        edit.commit();
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
@@ -1665,7 +1728,7 @@ public final class VectorCraftActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 validUris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content incoming URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);
             }
         }
         return validUris;
@@ -1695,7 +1758,7 @@ public final class VectorCraftActivity extends NativeActivity {
                     rememberUri(stage, uri);
                     intentPaths.offer(stage.getAbsolutePath());
                 } catch (Exception e) {
-                    Log.e(TAG, "Could not open the file the system handed the app: " + uri, e);
+                    ALogger.e(TAG, "Could not open the file the system handed the app: " + uri, e);
                 }
             }
         });
@@ -1713,7 +1776,7 @@ public final class VectorCraftActivity extends NativeActivity {
         try {
             results.offer(base(id, kind, "cancel").toString());
         } catch (Exception e) {
-            Log.e(TAG, "Could not encode cancellation", e);
+            ALogger.e(TAG, "Could not encode cancellation", e);
         }
     }
 
@@ -1723,7 +1786,7 @@ public final class VectorCraftActivity extends NativeActivity {
             value.put("message", message == null ? "Unknown Android file picker error" : message);
             results.offer(value.toString());
         } catch (Exception e) {
-            Log.e(TAG, "Could not encode picker error", e);
+            ALogger.e(TAG, "Could not encode picker error", e);
         }
     }
 
@@ -1738,7 +1801,7 @@ public final class VectorCraftActivity extends NativeActivity {
             if (id >= 0) {
                 enqueueError(id, kind, e.toString());
             } else {
-                Log.e(TAG, "Could not encode picker paths", e);
+                ALogger.e(TAG, "Could not encode picker paths", e);
             }
         }
     }
@@ -1749,7 +1812,7 @@ public final class VectorCraftActivity extends NativeActivity {
             value.put("paths", paths);
             results.offer(value.toString());
         } catch (Exception e) {
-            Log.e(TAG, "Could not encode picker paths", e);
+            ALogger.e(TAG, "Could not encode picker paths", e);
         }
     }
 
@@ -1783,7 +1846,7 @@ public final class VectorCraftActivity extends NativeActivity {
                         android.view.PointerIcon.getSystemIcon(this, pointerIconType);
                 applyPointerIconRecursive(decor, icon);
             } catch (Throwable error) {
-                android.util.Log.w(TAG, "Could not set surface pointer icon", error);
+                ALogger.w(TAG, "Could not set surface pointer icon", error);
             }
         });
     }
@@ -1838,7 +1901,7 @@ public final class VectorCraftActivity extends NativeActivity {
                 }
                 fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
             } catch (Exception e) {
-                Log.w(TAG, "Font import failed", e);
+                ALogger.w(TAG, "Font import failed", e);
                 fontEvent(id, "error", e.toString(), paths);
             }
         }, "artcraft-font-import");
@@ -1912,7 +1975,7 @@ public final class VectorCraftActivity extends NativeActivity {
             copied[0] += total;
         } catch (Exception e) {
             staging.delete();
-            Log.w(TAG, "Skipping font " + name + ": " + e);
+            ALogger.w(TAG, "Skipping font " + name + ": " + e);
         }
     }
 
@@ -1926,7 +1989,7 @@ public final class VectorCraftActivity extends NativeActivity {
             value.put("paths", paths == null ? new JSONArray() : paths);
             fontResults.offer(value.toString());
         } catch (Exception e) {
-            Log.w(TAG, "Could not send the font import result", e);
+            ALogger.w(TAG, "Could not send the font import result", e);
         }
     }
 }

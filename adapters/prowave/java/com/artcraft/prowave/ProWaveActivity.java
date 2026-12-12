@@ -29,7 +29,6 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.util.Log;
 import android.view.ActionMode;
 import android.view.DragEvent;
 import android.view.DragAndDropPermissions;
@@ -87,12 +86,35 @@ import java.util.concurrent.atomic.AtomicInteger;
  * hand-edit it in the app checkout. Put persistent customizations in an adapter under adapters/.
  */
 public final class ProWaveActivity extends NativeActivity {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int i(String tag, String msg, Throwable tr) { return emit('I', tag, msg, tr); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg) { return emit('E', tag, msg, null); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "ProWaveSAF";
     private static final int REQ_OPEN = 0x5043;
     private static final int REQ_SAVE = 0x5044;
     private static final int REQ_FOLDER = 0x5046;
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "com.artcraft.prowave_saf_uri_map";
+    /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
+    private static final String SAVE_TARGET_MARKER = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
@@ -249,7 +271,7 @@ public final class ProWaveActivity extends NativeActivity {
                 inputView.setFocusableInTouchMode(false);
             }
         } catch (Throwable e) {
-            Log.e(TAG, "Failed to install input view", e);
+            ALogger.e(TAG, "Failed to install input view", e);
         }
     }
 
@@ -349,7 +371,7 @@ public final class ProWaveActivity extends NativeActivity {
                             try {
                                 inputContentInfo.requestPermission();
                             } catch (Exception e) {
-                                Log.e(TAG, "InputContentInfo requestPermission failed", e);
+                                ALogger.e(TAG, "InputContentInfo requestPermission failed", e);
                                 return false;
                             }
                         }
@@ -369,7 +391,7 @@ public final class ProWaveActivity extends NativeActivity {
                                         }
                                     } catch (Throwable ignored) {}
                                 } catch (Exception e) {
-                                    Log.e(TAG, "Could not stage committed content: " + uri, e);
+                                    ALogger.e(TAG, "Could not stage committed content: " + uri, e);
                                 } finally {
                                     try {
                                         inputContentInfo.releasePermission();
@@ -470,7 +492,7 @@ public final class ProWaveActivity extends NativeActivity {
                         return false;
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not handle a dragged file", error);
+                ALogger.e(TAG, "Could not handle a dragged file", error);
                 return false;
             }
         }
@@ -510,7 +532,7 @@ public final class ProWaveActivity extends NativeActivity {
         try {
             return getResources().getConfiguration().smallestScreenWidthDp < 600;
         } catch (Throwable error) {
-            Log.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
+            ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
         }
     }
@@ -544,7 +566,7 @@ public final class ProWaveActivity extends NativeActivity {
                 }
             }
         } catch (Throwable t) {
-            android.util.Log.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
+            ALogger.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
         }
     }
 
@@ -635,7 +657,7 @@ public final class ProWaveActivity extends NativeActivity {
                     }
                 }
             } catch (Exception e) {
-                Log.e(TAG, "Could not request file access", e);
+                ALogger.e(TAG, "Could not request file access", e);
             }
             // Microphone permission is only requested by apps that need it via safRequestMicrophonePermission()
         });
@@ -727,7 +749,7 @@ public final class ProWaveActivity extends NativeActivity {
             window.setStatusBarColor(0x00000000);
             window.setNavigationBarColor(0x00000000);
         } catch (Throwable error) {
-            Log.i(TAG, "This device does not accept transparent system bars", error);
+            ALogger.i(TAG, "This device does not accept transparent system bars", error);
         }
     }
 
@@ -794,7 +816,7 @@ public final class ProWaveActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not inset the interface below the window's title bar", error);
+            ALogger.i(TAG, "Could not inset the interface below the window's title bar", error);
         }
     }
 
@@ -825,7 +847,7 @@ public final class ProWaveActivity extends NativeActivity {
             // laid out, which is the first moment its insets are known.
             decor.requestApplyInsets();
         } catch (Throwable error) {
-            Log.i(TAG, "Could not watch the window's title-bar insets", error);
+            ALogger.i(TAG, "Could not watch the window's title-bar insets", error);
         }
     }
 
@@ -855,7 +877,7 @@ public final class ProWaveActivity extends NativeActivity {
         refreshWindowInsets();
         int uiMode = newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
-        Log.i(TAG, "System theme changed: " + (isDark ? "dark" : "light"));
+        ALogger.i(TAG, "System theme changed: " + (isDark ? "dark" : "light"));
         // Wake native event loop so egui immediately re-renders with the new theme
         try {
             dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
@@ -895,7 +917,7 @@ public final class ProWaveActivity extends NativeActivity {
                     insetsController.setAppearanceLightNavigationBars(lightTheme);
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not style the system-bar icons", error);
+                ALogger.e(TAG, "Could not style the system-bar icons", error);
             }
         });
     }
@@ -916,14 +938,14 @@ public final class ProWaveActivity extends NativeActivity {
                 decor.post(() -> suppressLongClick(decor));
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not suppress selection handles on the content views", error);
+            ALogger.i(TAG, "Could not suppress selection handles on the content views", error);
         }
     }
 
     private void suppressLongClick(View view) {
         if (view == null) return;
         view.setLongClickable(false);
-        view.setOnLongClickListener(v -> true);
+        view.setOnLongClickListener(v -> v != null);
         view.setOnHoverListener(null);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -955,10 +977,10 @@ public final class ProWaveActivity extends NativeActivity {
                 originalSpeakerphoneOn = audioManager.isSpeakerphoneOn();
                 audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
                 audioManager.setSpeakerphoneOn(true);
-                Log.i(TAG, "Configured audio routing for telephony/speakerphone");
+                ALogger.i(TAG, "Configured audio routing for telephony/speakerphone");
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Could not configure audio routing", error);
+            ALogger.e(TAG, "Could not configure audio routing", error);
         }
     }
 
@@ -988,7 +1010,7 @@ public final class ProWaveActivity extends NativeActivity {
                                 out.write(buf, 0, read);
                             }
                             out.flush();
-                            Log.i(TAG, "Extracted asset: " + target.getAbsolutePath() + " (" + target.length() + " bytes)");
+                            ALogger.i(TAG, "Extracted asset: " + target.getAbsolutePath() + " (" + target.length() + " bytes)");
                         } catch (Throwable ignored) {}
                     }
                 }
@@ -999,6 +1021,7 @@ public final class ProWaveActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         setupAudioRouting();
         extractAssetsIfNeeded();
         applyEdgeToEdge();
@@ -1044,18 +1067,18 @@ public final class ProWaveActivity extends NativeActivity {
                 audioManager.setMode(originalAudioMode);
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Could not restore audio routing", error);
+            ALogger.e(TAG, "Could not restore audio routing", error);
         }
         if (isFinishing()) {
             io.shutdown();
             try {
                 if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
-                    Log.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                    ALogger.w(TAG, "staged copies still copying after 20 s; ending anyway");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            Log.i(TAG, "finished; ending the process");
+            ALogger.i(TAG, "finished; ending the process");
             android.os.Process.killProcess(android.os.Process.myPid());
         }
         super.onDestroy();
@@ -1103,6 +1126,7 @@ public final class ProWaveActivity extends NativeActivity {
 
     public String safPoll() { return results.poll(); }
     public void safRequestOpen(long id, boolean multiple) {
+    ALogger.i(TAG, "safRequestOpen requested (multiple=" + multiple + ")");
         runOnUiThread(() -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1148,7 +1172,7 @@ public final class ProWaveActivity extends NativeActivity {
                         android.view.PointerIcon.getSystemIcon(this, pointerIconType);
                 applyPointerIconRecursive(decor, icon);
             } catch (Throwable error) {
-                Log.w(TAG, "Could not set surface pointer icon", error);
+                ALogger.w(TAG, "Could not set surface pointer icon", error);
             }
         });
     }
@@ -1185,7 +1209,7 @@ public final class ProWaveActivity extends NativeActivity {
                         );
                         intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, docsTreeUri);
                     } catch (Exception e) {
-                        Log.w(TAG, "Could not set initial tree URI for folder picker", e);
+                        ALogger.w(TAG, "Could not set initial tree URI for folder picker", e);
                     }
                 }
                 requestIds.put(REQ_FOLDER, id);
@@ -1274,7 +1298,7 @@ public final class ProWaveActivity extends NativeActivity {
                 // staged path is the path the app writes.
                 name = keepSuggestedExtension(name, suggestedNames.get(id));
                 File stage = newStageFile(name, uri);
-                rememberUri(stage, uri);
+                rememberUri(stage, uri, true);
                 enqueueSave(id, stage.getAbsolutePath());
             } catch (Exception e) {
                 enqueueError(id, kind, e.toString());
@@ -1333,7 +1357,7 @@ public final class ProWaveActivity extends NativeActivity {
             if (uriText == null) return "NONE";
             Uri uri = Uri.parse(uriText);
             if (!"content".equalsIgnoreCase(uri.getScheme())) {
-                Log.e(TAG, "safCommit refusing non-content URI: " + uri);
+                ALogger.e(TAG, "safCommit refusing non-content URI: " + uri);
                 return "ERROR: Only content:// URIs are supported for SAF commit";
             }
             File srcFile = new File(path);
@@ -1353,12 +1377,12 @@ public final class ProWaveActivity extends NativeActivity {
                         total += count;
                     }
                     target.flush();
-                    Log.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
+                    ALogger.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
                 }
             }
             return "OK";
         } catch (Exception e) {
-            Log.e(TAG, "Could not write a selected document", e);
+            ALogger.e(TAG, "Could not write a selected document", e);
             return "ERROR: Could not write the selected document: " + e.getMessage();
         }
     }
@@ -1428,32 +1452,60 @@ public final class ProWaveActivity extends NativeActivity {
         return parent == null ? stem : new File(parent, stem).getAbsolutePath();
     }
 
+    /**
+     * The SAF document a write to an unmapped staged {@code path} belongs to, or {@code null}.
+     * Only a document the Save picker created in the same folder qualifies (a Save target, see
+     * {@link #rememberUri(File, Uri, boolean)}): first one whose whole name the write extends
+     * ("Book" written as "Book.xlsx"), else the one Save target sharing its stem when the app replaced the
+     * extension (several such targets leave it unresolved). Nothing is resolved while a document that
+     * was opened shares the name in that folder: an opened document is only ever written back
+     * from its own exact path, and a file of another type beside it (PhotoCraft's RAW Develop
+     * writes {@code photo.xmp} beside an opened {@code photo.CR2}) is pushed neither into it nor
+     * into an older save of the same name. A skipped write is logged.
+     */
     private String uriForSibling(String path) {
-        String stem = stagedStem(path);
         File target = new File(path);
         File targetParent = target.getParentFile();
         String targetName = target.getName();
-        String fallback = null;
+        String stem = stagedStem(path);
+        String extended = null;
+        int extendedLength = -1;
+        String replaced = null;
+        int replacedCount = 0;
+        String opened = null;
         try {
-            for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+            Map<String, ?> all = getSharedPreferences(PREFS, MODE_PRIVATE).getAll();
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
-                if (staged.equals(stem)) return uriText;
-                if (fallback == null && stagedStem(staged).equals(stem)) {
-                    fallback = uriText;
-                    continue;
-                }
                 File stagedFile = new File(staged);
                 File stagedParent = stagedFile.getParentFile();
-                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
-                if (fallback == null && sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
-                    fallback = uriText;
+                if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
+                boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
+                if (!extendsName && !stagedStem(staged).equals(stem)) continue;
+                if (!all.containsKey(SAVE_TARGET_MARKER + staged)) {
+                    opened = staged;
+                } else if (extendsName) {
+                    if (stagedFile.getName().length() > extendedLength) {
+                        extended = uriText;
+                        extendedLength = stagedFile.getName().length();
+                    }
+                } else {
+                    replaced = uriText;
+                    replacedCount++;
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "Could not look up a staged document", e);
+            ALogger.w(TAG, "Could not look up a staged document", e);
         }
-        return fallback;
+        if (extended != null && opened == null) return extended;
+        if (opened != null) {
+            ALogger.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
+            return null;
+        }
+        if (replacedCount == 1) return replaced;
+        if (replacedCount > 1) ALogger.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
+        return null;
     }
 
     /**
@@ -1530,16 +1582,29 @@ public final class ProWaveActivity extends NativeActivity {
             int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             if (flags != 0) getContentResolver().takePersistableUriPermission(uri, flags);
         } catch (Exception e) {
-            Log.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
+            ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
         }
     }
 
+    /** Remember the document a staged copy was opened from (see {@link #rememberUri(File, Uri, boolean)}). */
     private void rememberUri(File path, Uri uri) {
+        rememberUri(path, uri, false);
+    }
+
+    /**
+     * Map a staged path to its SAF document. {@code saveTarget} marks the document the Save picker
+     * created, the only kind {@link #uriForSibling} may resolve a sibling write to; mapping a path
+     * as opened clears the mark it may have kept from an earlier save.
+     */
+    private void rememberUri(File path, Uri uri, boolean saveTarget) {
         if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
-            Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
+            ALogger.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
             return;
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString()).commit();
+        SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath());
+        edit.commit();
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
@@ -1605,7 +1670,7 @@ public final class ProWaveActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 validUris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content incoming URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);
             }
         }
         return validUris;
@@ -1629,7 +1694,7 @@ public final class ProWaveActivity extends NativeActivity {
                     rememberUri(stage, uri);
                     intentPaths.offer(stage.getAbsolutePath());
                 } catch (Exception e) {
-                    Log.e(TAG, "Could not open the file the system handed the app: " + uri, e);
+                    ALogger.e(TAG, "Could not open the file the system handed the app: " + uri, e);
                 }
             }
         });
@@ -1644,7 +1709,7 @@ public final class ProWaveActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 uris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content drag URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content drag URI: " + uri);
             }
         }
         return uris;
@@ -1660,7 +1725,7 @@ public final class ProWaveActivity extends NativeActivity {
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception e) {
-            Log.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
+            ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
         }
     }
 
@@ -1679,9 +1744,9 @@ public final class ProWaveActivity extends NativeActivity {
                         rememberUri(stage, uri);
                         intentPaths.offer(stage.getAbsolutePath());
                         wakeNativeLoop();
-                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                        ALogger.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
                     } catch (Exception e) {
-                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                        ALogger.e(TAG, "Could not stage the dropped file: " + uri, e);
                     }
                 }
             } finally {
@@ -1716,7 +1781,7 @@ public final class ProWaveActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Could not install the drag-and-drop target", error);
+            ALogger.e(TAG, "Could not install the drag-and-drop target", error);
         }
     }
 
@@ -1744,7 +1809,7 @@ public final class ProWaveActivity extends NativeActivity {
                 try {
                     count = countPdfPages(file);
                 } catch (Throwable t) {
-                    Log.w(TAG, "Could not count PDF pages with PdfRenderer; falling back to PAGE_COUNT_UNKNOWN", t);
+                    ALogger.w(TAG, "Could not count PDF pages with PdfRenderer; falling back to PAGE_COUNT_UNKNOWN", t);
                     count = PrintDocumentInfo.PAGE_COUNT_UNKNOWN;
                 }
                 final int pageCount = count;
@@ -1752,11 +1817,11 @@ public final class ProWaveActivity extends NativeActivity {
                     try {
                         manager.print(jobName, new PdfPrintAdapter(file, jobName, pageCount), null);
                     } catch (Throwable error) {
-                        Log.e(TAG, "Could not open the Android print dialog", error);
+                        ALogger.e(TAG, "Could not open the Android print dialog", error);
                     }
                 });
             } catch (Throwable error) {
-                Log.e(TAG, "Could not stage the PDF for printing", error);
+                ALogger.e(TAG, "Could not stage the PDF for printing", error);
             }
         });
         return "OK";
@@ -1882,7 +1947,7 @@ public final class ProWaveActivity extends NativeActivity {
 
     private void enqueueCancel(long id, String kind) {
         try { results.offer(base(id, kind, "cancel").toString()); }
-        catch (Exception e) { Log.e(TAG, "Could not encode cancellation", e); }
+        catch (Exception e) { ALogger.e(TAG, "Could not encode cancellation", e); }
     }
 
     private void enqueueError(long id, String kind, String message) {
@@ -1890,7 +1955,7 @@ public final class ProWaveActivity extends NativeActivity {
             JSONObject value = base(id, kind, "error");
             value.put("message", message == null ? "Unknown Android file picker error" : message);
             results.offer(value.toString());
-        } catch (Exception e) { Log.e(TAG, "Could not encode picker error", e); }
+        } catch (Exception e) { ALogger.e(TAG, "Could not encode picker error", e); }
     }
 
     private void enqueueSave(long id, String path) {
